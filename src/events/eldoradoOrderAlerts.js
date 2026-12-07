@@ -59,6 +59,8 @@ export default {
     started = true;
     const key = `eldorado:order-alerts:${guildId}:${channelId}`;
     let failures = 0;
+    let testSent = false;
+    console.info('[Eldorado alerts] Starting order monitor.');
     async function poll() {
       let db, locked = false;
       try {
@@ -69,7 +71,7 @@ export default {
         db = await pgDb.pool.connect();
         const lock = await db.query('SELECT pg_try_advisory_lock(hashtext($1)::bigint) AS locked', [key]);
         locked = lock.rows[0].locked;
-        if (!locked) return;
+        if (!locked) { console.info('[Eldorado alerts] Another monitor holds the database lock; skipping this cycle.'); return; }
         const records = await getRecords('ELDORADO_ORDERS_PATH');
         const ids = [...new Set(records.map(r => String(r.id ?? r.orderId ?? '')))];
         if (ids.some(id => !/^[a-zA-Z0-9_-]{1,100}$/.test(id))) throw new Error('Unexpected order ID');
@@ -96,6 +98,12 @@ export default {
             await save();
             console.info('[Eldorado alerts] New order notification sent.');
           }
+        }
+        console.info(`[Eldorado alerts] Poll successful: ${ids.length} orders checked.`);
+        if (!testSent && process.env.ELDORADO_TEST_ALERT === 'true') {
+          await channel.send({ content: `<@${ownerId}>`, embeds: [{ title: 'Eldorado alerts online', description: 'Test notification only. No new purchase has been detected.', color: 0x57f287 }], allowedMentions: { parse: [], users: [ownerId] } });
+          testSent = true;
+          console.info('[Eldorado alerts] Test notification sent.');
         }
         failures = 0;
       } catch (error) {
